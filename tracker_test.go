@@ -137,3 +137,14 @@ func TestDedupeArtists(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscordFormatLeavesJPEGAlone(t *testing.T) {
+	data := []byte{0xff, 0xd8, 0xff}
+	out, ct, err := discordFormat(data, "image/jpeg")
+	if err != nil || ct != "image/jpeg" || len(out) != 3 {
+		t.Fatalf("got %d bytes, %q, %v", len(out), ct, err)
+	}
+	if _, _, err := discordFormat([]byte("not webp"), "image/webp"); err == nil {
+		t.Fatal("broken webp should fail")
+	}
+}

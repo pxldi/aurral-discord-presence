@@ -12,13 +12,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/image/webp"
 )
 
 const (
@@ -179,6 +183,9 @@ func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if data, ct, err = discordFormat(data, ct); err != nil {
+		return "", err
+	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	h := textproto.MIMEHeader{}
@@ -254,7 +261,10 @@ func (r *coverResolver) Image(ctx context.Context, s Song) (value string, isCove
 	for _, c := range covers {
 		v, err := r.externalAsset(ctx, c.url)
 		if err == nil {
-			r.log.Info("cover", "source", c.source, "url", c.url)
+			// The asset path is public at https://media.discordapp.net/<path
+			// without "mp:">, the copy Discord's proxy made; loading it shows
+			// whether a "?" in Discord is a proxy failure.
+			r.log.Info("cover", "source", c.source, "url", c.url, "asset", v)
 			return v, true
 		}
 		r.log.Warn("image not accepted by Discord", "url", c.url, "err", err)
@@ -275,4 +285,22 @@ func (r *coverResolver) Badge(ctx context.Context) string {
 		return ""
 	}
 	return v
+}
+
+// discordFormat converts covers Discord does not display to JPEG. Aurral
+// serves some covers as WebP, and Discord showed those as "?" while JPEG and
+// PNG covers from the same host worked.
+func discordFormat(data []byte, ct string) ([]byte, string, error) {
+	if !strings.HasPrefix(ct, "image/webp") {
+		return data, ct, nil
+	}
+	img, err := webp.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("decode webp cover: %w", err)
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 90}); err != nil {
+		return nil, "", fmt.Errorf("encode jpeg cover: %w", err)
+	}
+	return out.Bytes(), "image/jpeg", nil
 }
