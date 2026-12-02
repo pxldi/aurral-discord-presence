@@ -9,5 +9,5 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 COPY --from=build /aurral-discord-presence /aurral-discord-presence
 # Numeric, so Kubernetes can check runAsNonRoot without a passwd lookup.
 USER 65532:65532
-EXPOSE 8080
+EXPOSE 8080 8081
 ENTRYPOINT ["/aurral-discord-presence"]

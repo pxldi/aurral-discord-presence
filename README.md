@@ -26,9 +26,12 @@ Every 5 s it calls `getNowPlaying` and `getPlayQueue` on Aurral's Subsonic API.
   window. After a pause in one of those, the status stays up until the track would have
   ended.
 
-The cover is Aurral's own, uploaded to uguu.se as the plugin's uguu option did, because Discord
-cannot reach Aurral. uguu.se deletes files after 3 hours. When the upload fails, the Cover Art
-Archive cover for the album's MusicBrainz ID is the second choice. Without either it
+The cover is Aurral's own. Discord cannot reach Aurral, so the service either serves the cover
+itself on a public hostname (`COVER_BASE_URL`, port 8081, only `/c/<random id>.jpg`, held in
+memory for 6 hours) or uploads it to uguu.se, as the plugin's uguu option did. The Cover Art
+Archive is the last choice. Discord accepts an image URL without fetching it, so the service
+loads Discord's proxy copy before it sends a status; a cover that does not load is replaced by
+Aurral's icon instead of showing as "?". Without either it
 shows Aurral's icon. With a cover, Aurral's icon sits on it as the small image, because Discord shows
 no application icon for a status a user account sets.
 
@@ -44,7 +47,9 @@ no application icon for a status a user account sets.
 | `ACTIVITY_NAME` | `Aurral` | |
 | `DISCORD_STATUS` | `dnd` | The status sent with the activity, as the plugin did |
 | `FALLBACK_IMAGE_URL` | Aurral's icon | |
-| `COVER_UPLOAD` | `uguu` | Anything else turns the upload off |
+| `COVER_BASE_URL` | | Public URL that reaches `COVER_ADDR`; set, the service serves covers itself |
+| `COVER_ADDR` | `:8081` | |
+| `COVER_UPLOAD` | `uguu` | Anything else turns the uguu.se upload off |
 | `SHOW_ALBUM` | `false` | `true` sends the album as the cover's text. Experiment |
 | `BUTTON_LABEL`, `BUTTON_URL` | | Both set: one button under the status. Experiment: Discord documents buttons for RPC apps only |
 | `POLL_INTERVAL` | `5s` | |

@@ -72,7 +72,8 @@ type coverResolver struct {
 	token    string
 	clientID string
 	fallback string
-	uguu     bool // upload Aurral's own cover when the Cover Art Archive has none
+	uguu     bool       // upload Aurral's own cover to uguu.se
+	host     *coverHost // serve Aurral's own cover from COVER_BASE_URL; nil when unset
 	log      *slog.Logger
 
 	caa     ttlCache // albumID -> CAA image URL ("" = none)
@@ -237,37 +238,83 @@ func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
 	return res.Files[0].URL, nil
 }
 
-// Image returns the large_image value for s: Aurral's own cover through
-// uguu.se, which is the cover Aurral and Subsonic clients show, else the Cover
-// Art Archive cover, else the fallback image. isCover is false for the
-// fallback. Cover Art Archive images redirect to archive.org, and Discord
-// showed some of them as "?", so they are only the second choice.
+// hostedURL puts the song's cover from Aurral on this service's own cover
+// host and returns its public URL.
+func (r *coverResolver) hostedURL(ctx context.Context, s Song) (string, error) {
+	if s.CoverArt == "" {
+		return "", errors.New("song has no coverArt ID")
+	}
+	data, ct, err := r.aurral.CoverArt(ctx, s.CoverArt, 300)
+	if err != nil {
+		return "", err
+	}
+	if data, ct, err = discordFormat(data, ct); err != nil {
+		return "", err
+	}
+	return r.host.Put(s.CoverArt, data, ct)
+}
+
+// proxyLoads reports whether Discord's media proxy serves its copy of an
+// asset. Discord accepts an external asset without fetching it, so a host
+// that is down only shows up later as "?" in the client.
+func (r *coverResolver) proxyLoads(ctx context.Context, asset string) bool {
+	path, ok := strings.CutPrefix(asset, "mp:")
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://media.discordapp.net/"+path, nil)
+	req.Header.Set("User-Agent", browserUA)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "image/")
+}
+
+// Image returns the large_image value for s and whether it is the song's
+// cover. Sources in order: Aurral's cover on this service's own host
+// (COVER_BASE_URL), Aurral's cover on uguu.se, the Cover Art Archive. A
+// source counts only if Discord's proxy loads it; otherwise Aurral's icon.
 func (r *coverResolver) Image(ctx context.Context, s Song) (value string, isCover bool) {
-	type candidate struct{ source, url string }
-	var covers []candidate
+	type source struct {
+		name string
+		url  func() (string, error)
+	}
+	var sources []source
+	if r.host != nil {
+		sources = append(sources, source{"self", func() (string, error) { return r.hostedURL(ctx, s) }})
+	}
 	if r.uguu {
-		u, err := r.uguuURL(ctx, s)
-		if err != nil {
-			r.log.Warn("cover upload failed", "err", err)
-		} else {
-			covers = append(covers, candidate{"uguu", u})
-		}
+		sources = append(sources, source{"uguu", func() (string, error) { return r.uguuURL(ctx, s) }})
 	}
-	if len(covers) == 0 {
+	sources = append(sources, source{"coverartarchive", func() (string, error) {
 		if u := r.caaURL(ctx, s); u != "" {
-			covers = append(covers, candidate{"coverartarchive", u})
+			return u, nil
 		}
-	}
-	for _, c := range covers {
-		v, err := r.externalAsset(ctx, c.url)
-		if err == nil {
-			// The asset path is public at https://media.discordapp.net/<path
-			// without "mp:">, the copy Discord's proxy made; loading it shows
-			// whether a "?" in Discord is a proxy failure.
-			r.log.Info("cover", "source", c.source, "url", c.url, "asset", v)
-			return v, true
+		return "", errors.New("no cover in the Cover Art Archive")
+	}})
+
+	for _, src := range sources {
+		u, err := src.url()
+		if err != nil {
+			r.log.Debug("cover source skipped", "source", src.name, "err", err)
+			continue
 		}
-		r.log.Warn("image not accepted by Discord", "url", c.url, "err", err)
+		v, err := r.externalAsset(ctx, u)
+		if err != nil {
+			r.log.Warn("image not accepted by Discord", "source", src.name, "url", u, "err", err)
+			continue
+		}
+		if !r.proxyLoads(ctx, v) {
+			r.log.Warn("Discord's proxy cannot load the cover", "source", src.name, "url", u)
+			continue
+		}
+		r.log.Info("cover", "source", src.name, "url", u)
+		return v, true
 	}
 	return r.Badge(ctx), false
 }
