@@ -33,8 +33,9 @@ const (
 	opHeartbeatAck   = 11
 )
 
-// status_display_type: which field the member list shows.
-const statusDisplayDetails = 2
+// status_display_type: which field the member list shows. 1 is state, the
+// artist, which is what Spotify shows there.
+const statusDisplayState = 1
 
 // Discord field limits.
 const (

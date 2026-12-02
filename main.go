@@ -27,6 +27,7 @@ type config struct {
 	fallbackURL  string
 	poll         time.Duration
 	healthAddr   string
+	uguu         bool
 }
 
 func env(key, def string) string {
@@ -54,6 +55,9 @@ func loadConfig() config {
 		fallbackURL: env("FALLBACK_IMAGE_URL", "https://raw.githubusercontent.com/lklynet/aurral/v3.2.0/frontend/public/icons/aurral-icon-512.png"),
 		poll:        poll,
 		healthAddr:  env("HEALTH_ADDR", ":8080"),
+		// Aurral's covers are only reachable in the house; without the
+		// upload, songs missing from the Cover Art Archive show no cover.
+		uguu: env("COVER_UPLOAD", "uguu") == "uguu",
 	}
 }
 
@@ -99,6 +103,7 @@ func main() {
 			token:    cfg.discordToken,
 			clientID: cfg.clientID,
 			fallback: cfg.fallbackURL,
+			uguu:     cfg.uguu,
 			log:      log,
 		}
 	}
@@ -252,13 +257,14 @@ func (r *runner) apply(ctx context.Context, want *Playing) {
 		Name:              r.cfg.activityName,
 		Type:              2, // Listening
 		Details:           s.Title,
-		State:             s.Artist,
+		State:             dedupeArtists(s.Artist),
 		Application:       r.cfg.clientID,
-		StatusDisplayType: statusDisplayDetails,
+		StatusDisplayType: statusDisplayState,
 		Timestamps:        activityTimestamps{Start: want.Start.UnixMilli()},
+		// No large_text: Discord prints it as a third line under the artist,
+		// and Spotify's card shows only title and artist.
 		Assets: activityAssets{
 			LargeImage: r.covers.Image(ctx, s),
-			LargeText:  s.Album,
 		},
 	}
 	if !want.End.IsZero() {

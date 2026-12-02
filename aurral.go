@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +22,7 @@ type Song struct {
 	AlbumID       string `json:"albumId"`
 	Duration      int    `json:"duration"` // seconds
 	MusicBrainzID string `json:"musicBrainzId"`
+	CoverArt      string `json:"coverArt"`
 }
 
 // NowPlayingEntry is one getNowPlaying entry. Aurral lists the caller and the
@@ -77,7 +79,7 @@ type subsonicEnvelope struct {
 	} `json:"subsonic-response"`
 }
 
-func (c *aurralClient) call(ctx context.Context, method string, extra url.Values) (*subsonicEnvelope, error) {
+func (c *aurralClient) requestURL(method string, extra url.Values) string {
 	// Aurral answers apiKey with error 42, and token auth (t/s) works only
 	// once a password login has stored the Subsonic copy of the password.
 	// Password auth checks the account's own password hash, so it always works.
@@ -92,9 +94,11 @@ func (c *aurralClient) call(ctx context.Context, method string, extra url.Values
 			q.Add(k, v)
 		}
 	}
-	u := strings.TrimRight(c.baseURL, "/") + "/rest/" + method + ".view?" + q.Encode()
+	return strings.TrimRight(c.baseURL, "/") + "/rest/" + method + ".view?" + q.Encode()
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func (c *aurralClient) get(ctx context.Context, method string, extra url.Values) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.requestURL(method, extra), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +110,14 @@ func (c *aurralClient) call(ctx context.Context, method string, extra url.Values
 			err = ue.Err
 		}
 		return nil, fmt.Errorf("%s: %w", method, err)
+	}
+	return resp, nil
+}
+
+func (c *aurralClient) call(ctx context.Context, method string, extra url.Values) (*subsonicEnvelope, error) {
+	resp, err := c.get(ctx, method, extra)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -164,4 +176,23 @@ func (c *aurralClient) AlbumMBID(ctx context.Context, albumID string) (string, e
 		return "", nil
 	}
 	return env.Response.Album.MusicBrainzID, nil
+}
+
+// CoverArt returns the cover image for a coverArt ID and its content type.
+func (c *aurralClient) CoverArt(ctx context.Context, id string, size int) ([]byte, string, error) {
+	resp, err := c.get(ctx, "getCoverArt", url.Values{"id": {id}, "size": {fmt.Sprint(size)}})
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	ct := resp.Header.Get("Content-Type")
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(ct, "image/") {
+		// Subsonic reports errors as JSON with status 200.
+		return nil, "", fmt.Errorf("getCoverArt: HTTP %d, %s", resp.StatusCode, ct)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return nil, "", fmt.Errorf("getCoverArt: %w", err)
+	}
+	return data, ct, nil
 }

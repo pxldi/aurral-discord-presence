@@ -26,8 +26,10 @@ Every 5 s it calls `getNowPlaying` and `getPlayQueue` on Aurral's Subsonic API.
   window. After a pause in one of those, the status stays up until the track would have
   ended.
 
-The cover comes from the Cover Art Archive, looked up by the album's MusicBrainz ID. Aurral's
-own cover URLs are not reachable for Discord. Without a cover it shows Aurral's icon.
+The cover comes from the Cover Art Archive, looked up by the album's MusicBrainz ID. When it has
+none, the service uploads Aurral's own cover to uguu.se, as the plugin's uguu option did,
+because Discord cannot reach Aurral. uguu.se deletes files after 3 hours. Without either it
+shows Aurral's icon.
 
 ## Configuration
 
@@ -41,6 +43,7 @@ own cover URLs are not reachable for Discord. Without a cover it shows Aurral's 
 | `ACTIVITY_NAME` | `Aurral` | |
 | `DISCORD_STATUS` | `dnd` | The status sent with the activity, as the plugin did |
 | `FALLBACK_IMAGE_URL` | Aurral's icon | |
+| `COVER_UPLOAD` | `uguu` | Anything else turns the upload off |
 | `POLL_INTERVAL` | `5s` | |
 | `HEALTH_ADDR` | `:8080` | `/healthz` answers 200 while polling runs |
 | `LOG_LEVEL` | `info` | `debug` for more |

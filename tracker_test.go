@@ -122,3 +122,18 @@ func TestSameShown(t *testing.T) {
 		t.Fatal("nil handling")
 	}
 }
+
+func TestDedupeArtists(t *testing.T) {
+	for in, want := range map[string]string{
+		"zetuv & zetuv":         "zetuv",
+		"zetuv":                 "zetuv",
+		"A & B":                 "A & B",
+		"A, B & A":              "A, B",
+		"A feat. B":             "A feat. B",
+		"Radiohead & radiohead": "Radiohead",
+	} {
+		if got := dedupeArtists(in); got != want {
+			t.Errorf("dedupeArtists(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
