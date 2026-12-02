@@ -29,7 +29,8 @@ type tracker struct {
 	qChanged  time.Time
 	qCurrent  string
 	qPosition int64
-	qInterval time.Duration // gap between the last two saves while moving
+	qInterval time.Duration // gap between two saves while playing throughout
+	qEntries  string        // IDs of the saved queue, to tell edits from position saves
 	qMoving   bool          // the last save moved the position forward
 	// Song for which a moving queue has been seen. While this matches the
 	// now-playing song, a quiet queue counts as a pause.
@@ -70,9 +71,22 @@ func (t *tracker) observeQueue(q *PlayQueue) {
 	}
 	first := t.qChanged.IsZero()
 	sameSong := q.Current == t.qCurrent
+	entries := q.entryIDs()
 	moved := !first && sameSong && q.Position > t.qPosition
 	if moved {
-		t.qInterval = q.Changed.Sub(t.qChanged)
+		gap := q.Changed.Sub(t.qChanged)
+		advance := time.Duration(q.Position-t.qPosition) * time.Millisecond
+		switch {
+		case t.qInterval > 0 && gap < t.qInterval*7/10 && entries == t.qEntries:
+			// Clients save the position on a fixed rhythm while playing and
+			// once more straight away when paused. An early save of the same
+			// queue is that pause save.
+			moved = false
+		case absDuration(advance-gap) < 3*time.Second:
+			// Only a gap played from end to end is the rhythm; one with a
+			// pause in it would stretch the interval.
+			t.qInterval = gap
+		}
 		t.saverSong = q.Current
 	}
 	if !sameSong && t.saverSong != q.Current {
@@ -84,6 +98,14 @@ func (t *tracker) observeQueue(q *PlayQueue) {
 	t.qChanged = q.Changed
 	t.qCurrent = q.Current
 	t.qPosition = q.Position
+	t.qEntries = entries
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 // Decide returns what should be shown now, or nil.
