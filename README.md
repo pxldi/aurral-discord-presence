@@ -32,8 +32,7 @@ memory for 6 hours) or uploads it to uguu.se, as the plugin's uguu option did. T
 Archive is the last choice. Discord accepts an image URL without fetching it, so the service
 loads Discord's proxy copy before it sends a status; a cover that does not load is replaced by
 Aurral's icon instead of showing as "?". Without either it
-shows Aurral's icon. With a cover, Aurral's icon sits on it as the small image, because Discord shows
-no application icon for a status a user account sets.
+shows Aurral's icon.
 
 ## Configuration
 
@@ -50,6 +49,7 @@ no application icon for a status a user account sets.
 | `COVER_BASE_URL` | | Public URL that reaches `COVER_ADDR`; set, the service serves covers itself |
 | `COVER_ADDR` | `:8081` | |
 | `COVER_UPLOAD` | `uguu` | Anything else turns the uguu.se upload off |
+| `SHOW_BADGE` | `false` | `true` puts Aurral's icon on the cover as a small badge |
 | `SHOW_ALBUM` | `false` | `true` sends the album as the cover's text. Experiment |
 | `BUTTON_LABEL`, `BUTTON_URL` | | Both set: one button under the status. Experiment: Discord documents buttons for RPC apps only |
 | `POLL_INTERVAL` | `5s` | |
