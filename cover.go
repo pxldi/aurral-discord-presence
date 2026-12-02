@@ -230,28 +230,34 @@ func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
 	return res.Files[0].URL, nil
 }
 
-// Image returns the large_image value for s: the Cover Art Archive cover,
-// else Aurral's cover through uguu.se, else the fallback image, else "".
-// isCover is false when the value is the fallback image.
+// Image returns the large_image value for s: Aurral's own cover through
+// uguu.se, which is the cover Aurral and Subsonic clients show, else the Cover
+// Art Archive cover, else the fallback image. isCover is false for the
+// fallback. Cover Art Archive images redirect to archive.org, and Discord
+// showed some of them as "?", so they are only the second choice.
 func (r *coverResolver) Image(ctx context.Context, s Song) (value string, isCover bool) {
-	var covers []string
-	if u := r.caaURL(ctx, s); u != "" {
-		covers = append(covers, u)
-	} else if r.uguu {
+	type candidate struct{ source, url string }
+	var covers []candidate
+	if r.uguu {
 		u, err := r.uguuURL(ctx, s)
 		if err != nil {
 			r.log.Warn("cover upload failed", "err", err)
 		} else {
-			covers = append(covers, u)
+			covers = append(covers, candidate{"uguu", u})
 		}
 	}
-	for _, u := range covers {
-		v, err := r.externalAsset(ctx, u)
+	if len(covers) == 0 {
+		if u := r.caaURL(ctx, s); u != "" {
+			covers = append(covers, candidate{"coverartarchive", u})
+		}
+	}
+	for _, c := range covers {
+		v, err := r.externalAsset(ctx, c.url)
 		if err == nil {
-			r.log.Debug("cover", "url", u)
+			r.log.Info("cover", "source", c.source, "url", c.url)
 			return v, true
 		}
-		r.log.Warn("image not accepted by Discord", "url", u, "err", err)
+		r.log.Warn("image not accepted by Discord", "url", c.url, "err", err)
 	}
 	return r.Badge(ctx), false
 }
