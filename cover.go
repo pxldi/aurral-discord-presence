@@ -182,7 +182,18 @@ func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	h := textproto.MIMEHeader{}
-	h.Set("Content-Disposition", `form-data; name="files[]"; filename="cover"`)
+	// uguu.se picks the served Content-Type from the file extension. Without
+	// one it serves application/octet-stream, which Discord shows as "?".
+	ext := ".jpg"
+	switch ct {
+	case "image/png":
+		ext = ".png"
+	case "image/webp":
+		ext = ".webp"
+	case "image/gif":
+		ext = ".gif"
+	}
+	h.Set("Content-Disposition", `form-data; name="files[]"; filename="cover`+ext+`"`)
 	h.Set("Content-Type", ct)
 	part, err := mw.CreatePart(h)
 	if err != nil {
