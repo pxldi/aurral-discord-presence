@@ -12,8 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"sync"
 	"time"
 )
@@ -22,6 +25,12 @@ const (
 	caaTTLHit  = 24 * time.Hour
 	caaTTLMiss = 4 * time.Hour
 	assetTTL   = 4 * time.Hour
+	// uguu.se deletes uploads after 3 hours.
+	uguuTTL = 150 * time.Minute
+
+	// Discord answers some user-token requests from non-browser clients
+	// with 401, so requests carry a browser User-Agent like the web client.
+	browserUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 type cacheEntry struct {
@@ -59,10 +68,12 @@ type coverResolver struct {
 	token    string
 	clientID string
 	fallback string
+	uguu     bool // upload Aurral's own cover when the Cover Art Archive has none
 	log      *slog.Logger
 
-	caa    ttlCache // albumID -> CAA image URL ("" = none)
-	assets ttlCache // image URL -> "mp:..."
+	caa     ttlCache // albumID -> CAA image URL ("" = none)
+	assets  ttlCache // image URL -> "mp:..."
+	uploads ttlCache // coverArt ID -> uguu.se URL
 }
 
 // headCAA returns the image location on 307, ("", true) on 404 and
@@ -132,13 +143,16 @@ func (r *coverResolver) externalAsset(ctx context.Context, imageURL string) (str
 		bytes.NewReader(body))
 	req.Header.Set("Authorization", r.token)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", browserUA)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("external-assets: HTTP %d", resp.StatusCode)
+		// Discord's error body names the reason; it holds no credentials.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return "", fmt.Errorf("external-assets: HTTP %d: %s", resp.StatusCode, bytes.TrimSpace(msg))
 	}
 	var data []map[string]string
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
@@ -152,23 +166,83 @@ func (r *coverResolver) externalAsset(ctx context.Context, imageURL string) (str
 	return v, nil
 }
 
-// Image returns the large_image value for s: its cover, else the fallback
-// image, else "".
+// uguuURL uploads the song's cover from Aurral to uguu.se, as the plugin's
+// uguu option did, and returns the public URL.
+func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
+	if s.CoverArt == "" {
+		return "", errors.New("song has no coverArt ID")
+	}
+	if v, ok := r.uploads.get(s.CoverArt); ok {
+		return v, nil
+	}
+	data, ct, err := r.aurral.CoverArt(ctx, s.CoverArt, 300)
+	if err != nil {
+		return "", err
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Disposition", `form-data; name="files[]"; filename="cover"`)
+	h.Set("Content-Type", ct)
+	part, err := mw.CreatePart(h)
+	if err != nil {
+		return "", err
+	}
+	_, _ = part.Write(data)
+	_ = mw.Close()
+
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://uguu.se/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("uguu upload: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("uguu upload: HTTP %d", resp.StatusCode)
+	}
+	var res struct {
+		Success bool `json:"success"`
+		Files   []struct {
+			URL string `json:"url"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return "", fmt.Errorf("uguu upload: %w", err)
+	}
+	if !res.Success || len(res.Files) == 0 || res.Files[0].URL == "" {
+		return "", errors.New("uguu upload: no URL in the answer")
+	}
+	r.uploads.set(s.CoverArt, res.Files[0].URL, uguuTTL)
+	return res.Files[0].URL, nil
+}
+
+// Image returns the large_image value for s: the Cover Art Archive cover,
+// else Aurral's cover through uguu.se, else the fallback image, else "".
 func (r *coverResolver) Image(ctx context.Context, s Song) string {
+	var candidates []string
 	if u := r.caaURL(ctx, s); u != "" {
-		if v, err := r.externalAsset(ctx, u); err == nil {
-			return v
+		candidates = append(candidates, u)
+	} else if r.uguu {
+		u, err := r.uguuURL(ctx, s)
+		if err != nil {
+			r.log.Warn("cover upload failed", "err", err)
 		} else {
-			r.log.Warn("cover not accepted by Discord, using fallback", "err", err)
+			candidates = append(candidates, u)
 		}
 	}
-	if r.fallback == "" {
-		return ""
+	if r.fallback != "" {
+		candidates = append(candidates, r.fallback)
 	}
-	v, err := r.externalAsset(ctx, r.fallback)
-	if err != nil {
-		r.log.Warn("fallback image not accepted by Discord", "err", err)
-		return ""
+	for _, u := range candidates {
+		v, err := r.externalAsset(ctx, u)
+		if err == nil {
+			r.log.Debug("cover", "url", u)
+			return v
+		}
+		r.log.Warn("image not accepted by Discord", "url", u, "err", err)
 	}
-	return v
+	return ""
 }

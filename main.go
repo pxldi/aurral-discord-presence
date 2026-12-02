@@ -27,6 +27,7 @@ type config struct {
 	fallbackURL  string
 	poll         time.Duration
 	healthAddr   string
+	uguu         bool
 }
 
 func env(key, def string) string {
@@ -54,6 +55,9 @@ func loadConfig() config {
 		fallbackURL: env("FALLBACK_IMAGE_URL", "https://raw.githubusercontent.com/lklynet/aurral/v3.2.0/frontend/public/icons/aurral-icon-512.png"),
 		poll:        poll,
 		healthAddr:  env("HEALTH_ADDR", ":8080"),
+		// Aurral's covers are only reachable in the house; without the
+		// upload, songs missing from the Cover Art Archive show no cover.
+		uguu: env("COVER_UPLOAD", "uguu") == "uguu",
 	}
 }
 
@@ -99,6 +103,7 @@ func main() {
 			token:    cfg.discordToken,
 			clientID: cfg.clientID,
 			fallback: cfg.fallbackURL,
+			uguu:     cfg.uguu,
 			log:      log,
 		}
 	}
