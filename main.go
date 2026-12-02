@@ -259,11 +259,12 @@ func (r *runner) apply(ctx context.Context, want *Playing) {
 		Details:           s.Title,
 		State:             s.Artist,
 		Application:       r.cfg.clientID,
-		StatusDisplayType: statusDisplayDetails,
+		StatusDisplayType: statusDisplayState,
 		Timestamps:        activityTimestamps{Start: want.Start.UnixMilli()},
+		// No large_text: Discord prints it as a third line under the artist,
+		// and Spotify's card shows only title and artist.
 		Assets: activityAssets{
 			LargeImage: r.covers.Image(ctx, s),
-			LargeText:  s.Album,
 		},
 	}
 	if !want.End.IsZero() {
