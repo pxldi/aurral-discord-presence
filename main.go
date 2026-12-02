@@ -31,6 +31,7 @@ type config struct {
 	coverBaseURL string
 	coverAddr    string
 	showAlbum    bool
+	showBadge    bool
 	buttonLabel  string
 	buttonURL    string
 }
@@ -69,7 +70,9 @@ func loadConfig() config {
 		coverAddr:    env("COVER_ADDR", ":8081"),
 		// Experiments, off by default: the album as large_text (tooltip on
 		// the cover, or a third line under the artist) and one button.
-		showAlbum:   env("SHOW_ALBUM", "false") == "true",
+		showAlbum: env("SHOW_ALBUM", "false") == "true",
+		// Aurral's icon as a badge on the cover, where Spotify has its logo.
+		showBadge:   env("SHOW_BADGE", "false") == "true",
 		buttonLabel: env("BUTTON_LABEL", ""),
 		buttonURL:   env("BUTTON_URL", ""),
 	}
@@ -290,7 +293,7 @@ func (r *runner) apply(ctx context.Context, want *Playing) {
 	}
 	img, isCover := r.covers.Image(ctx, s)
 	a.Assets.LargeImage = img
-	if isCover {
+	if isCover && r.cfg.showBadge {
 		a.Assets.SmallImage = r.covers.Badge(ctx)
 		if a.Assets.SmallImage != "" {
 			a.Assets.SmallText = r.cfg.activityName
