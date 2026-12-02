@@ -257,7 +257,7 @@ func (r *runner) apply(ctx context.Context, want *Playing) {
 		Name:              r.cfg.activityName,
 		Type:              2, // Listening
 		Details:           s.Title,
-		State:             s.Artist,
+		State:             dedupeArtists(s.Artist),
 		Application:       r.cfg.clientID,
 		StatusDisplayType: statusDisplayState,
 		Timestamps:        activityTimestamps{Start: want.Start.UnixMilli()},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 )
 
@@ -140,4 +141,42 @@ func sameShown(a, b *Playing) bool {
 		d = -d
 	}
 	return a.Song.ID == b.Song.ID && d < 8*time.Second
+}
+
+// dedupeArtists drops names that repeat in an artist credit, keeping the
+// separators of the names it keeps. MusicBrainz sometimes credits one artist
+// twice ("zetuv & zetuv"), and Aurral writes that credit into the tags as is.
+func dedupeArtists(s string) string {
+	seps := []string{" & ", ", ", " feat. ", " ft. ", " x "}
+	type part struct{ sep, name string }
+	var parts []part
+	rest, sep := s, ""
+	for {
+		cut, cutSep := -1, ""
+		for _, sp := range seps {
+			if i := strings.Index(rest, sp); i >= 0 && (cut < 0 || i < cut) {
+				cut, cutSep = i, sp
+			}
+		}
+		if cut < 0 {
+			parts = append(parts, part{sep, rest})
+			break
+		}
+		parts = append(parts, part{sep, rest[:cut]})
+		rest, sep = rest[cut+len(cutSep):], cutSep
+	}
+	seen := map[string]bool{}
+	var b strings.Builder
+	for _, p := range parts {
+		key := strings.ToLower(strings.TrimSpace(p.name))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if b.Len() > 0 {
+			b.WriteString(p.sep)
+		}
+		b.WriteString(p.name)
+	}
+	return b.String()
 }
