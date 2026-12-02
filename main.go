@@ -28,6 +28,8 @@ type config struct {
 	poll         time.Duration
 	healthAddr   string
 	uguu         bool
+	coverBaseURL string
+	coverAddr    string
 	showAlbum    bool
 	buttonLabel  string
 	buttonURL    string
@@ -61,6 +63,10 @@ func loadConfig() config {
 		// Aurral's covers are only reachable in the house; without the
 		// upload, songs missing from the Cover Art Archive show no cover.
 		uguu: env("COVER_UPLOAD", "uguu") == "uguu",
+		// Public URL of this service's own cover host (port COVER_ADDR),
+		// e.g. https://covers.example.org. Unset: the host stays off.
+		coverBaseURL: env("COVER_BASE_URL", ""),
+		coverAddr:    env("COVER_ADDR", ":8081"),
 		// Experiments, off by default: the album as large_text (tooltip on
 		// the cover, or a third line under the artist) and one button.
 		showAlbum:   env("SHOW_ALBUM", "false") == "true",
@@ -113,6 +119,11 @@ func main() {
 			fallback: cfg.fallbackURL,
 			uguu:     cfg.uguu,
 			log:      log,
+		}
+		if cfg.coverBaseURL != "" {
+			covers.host = newCoverHost(cfg.coverBaseURL)
+			go serveCovers(cfg.coverAddr, covers.host, log)
+			log.Info("serving covers", "addr", cfg.coverAddr, "base", cfg.coverBaseURL)
 		}
 	}
 
