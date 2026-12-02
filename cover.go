@@ -232,28 +232,41 @@ func (r *coverResolver) uguuURL(ctx context.Context, s Song) (string, error) {
 
 // Image returns the large_image value for s: the Cover Art Archive cover,
 // else Aurral's cover through uguu.se, else the fallback image, else "".
-func (r *coverResolver) Image(ctx context.Context, s Song) string {
-	var candidates []string
+// isCover is false when the value is the fallback image.
+func (r *coverResolver) Image(ctx context.Context, s Song) (value string, isCover bool) {
+	var covers []string
 	if u := r.caaURL(ctx, s); u != "" {
-		candidates = append(candidates, u)
+		covers = append(covers, u)
 	} else if r.uguu {
 		u, err := r.uguuURL(ctx, s)
 		if err != nil {
 			r.log.Warn("cover upload failed", "err", err)
 		} else {
-			candidates = append(candidates, u)
+			covers = append(covers, u)
 		}
 	}
-	if r.fallback != "" {
-		candidates = append(candidates, r.fallback)
-	}
-	for _, u := range candidates {
+	for _, u := range covers {
 		v, err := r.externalAsset(ctx, u)
 		if err == nil {
 			r.log.Debug("cover", "url", u)
-			return v
+			return v, true
 		}
 		r.log.Warn("image not accepted by Discord", "url", u, "err", err)
 	}
-	return ""
+	return r.Badge(ctx), false
+}
+
+// Badge returns the fallback image (Aurral's icon) as an asset, or "".
+// Discord shows no application icon for an activity a user account sets, so
+// the icon goes on the cover as the small image, where Spotify has its logo.
+func (r *coverResolver) Badge(ctx context.Context) string {
+	if r.fallback == "" {
+		return ""
+	}
+	v, err := r.externalAsset(ctx, r.fallback)
+	if err != nil {
+		r.log.Warn("image not accepted by Discord", "url", r.fallback, "err", err)
+		return ""
+	}
+	return v
 }

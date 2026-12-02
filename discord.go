@@ -55,6 +55,15 @@ type activity struct {
 	StatusDisplayType int                `json:"status_display_type"`
 	Timestamps        activityTimestamps `json:"timestamps"`
 	Assets            activityAssets     `json:"assets"`
+	// Buttons are labels only; their URLs go in Metadata. Discord documents
+	// them for RPC apps; whether a user account's gateway presence shows them
+	// is what the BUTTON_* settings are there to find out.
+	Buttons  []string          `json:"buttons,omitempty"`
+	Metadata *activityMetadata `json:"metadata,omitempty"`
+}
+
+type activityMetadata struct {
+	ButtonURLs []string `json:"button_urls"`
 }
 
 type activityTimestamps struct {
@@ -65,6 +74,8 @@ type activityTimestamps struct {
 type activityAssets struct {
 	LargeImage string `json:"large_image,omitempty"`
 	LargeText  string `json:"large_text,omitempty"`
+	SmallImage string `json:"small_image,omitempty"`
+	SmallText  string `json:"small_text,omitempty"`
 }
 
 type presencePayload struct {

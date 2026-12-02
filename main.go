@@ -28,6 +28,9 @@ type config struct {
 	poll         time.Duration
 	healthAddr   string
 	uguu         bool
+	showAlbum    bool
+	buttonLabel  string
+	buttonURL    string
 }
 
 func env(key, def string) string {
@@ -58,6 +61,11 @@ func loadConfig() config {
 		// Aurral's covers are only reachable in the house; without the
 		// upload, songs missing from the Cover Art Archive show no cover.
 		uguu: env("COVER_UPLOAD", "uguu") == "uguu",
+		// Experiments, off by default: the album as large_text (tooltip on
+		// the cover, or a third line under the artist) and one button.
+		showAlbum:   env("SHOW_ALBUM", "false") == "true",
+		buttonLabel: env("BUTTON_LABEL", ""),
+		buttonURL:   env("BUTTON_URL", ""),
 	}
 }
 
@@ -261,16 +269,26 @@ func (r *runner) apply(ctx context.Context, want *Playing) {
 		Application:       r.cfg.clientID,
 		StatusDisplayType: statusDisplayState,
 		Timestamps:        activityTimestamps{Start: want.Start.UnixMilli()},
-		// No large_text: Discord prints it as a third line under the artist,
-		// and Spotify's card shows only title and artist.
-		Assets: activityAssets{
-			LargeImage: r.covers.Image(ctx, s),
-		},
+	}
+	if r.cfg.showAlbum {
+		a.Assets.LargeText = s.Album
+	}
+	if r.cfg.buttonLabel != "" && r.cfg.buttonURL != "" {
+		a.Buttons = []string{truncateButton(r.cfg.buttonLabel)}
+		a.Metadata = &activityMetadata{ButtonURLs: []string{r.cfg.buttonURL}}
+	}
+	img, isCover := r.covers.Image(ctx, s)
+	a.Assets.LargeImage = img
+	if isCover {
+		a.Assets.SmallImage = r.covers.Badge(ctx)
+		if a.Assets.SmallImage != "" {
+			a.Assets.SmallText = r.cfg.activityName
+		}
 	}
 	if !want.End.IsZero() {
 		a.Timestamps.End = want.End.UnixMilli()
 	}
-	r.log.Info("sending activity", "artist", s.Artist, "title", s.Title, "cover", a.Assets.LargeImage != "")
+	r.log.Info("sending activity", "artist", s.Artist, "title", s.Title, "cover", isCover)
 	if err := r.discord.SetActivity(ctx, a); err != nil {
 		r.log.Warn("sending activity failed", "err", err)
 		return
@@ -293,4 +311,13 @@ func (r *runner) connectFailed(err error) {
 	}
 	r.nextTry = time.Now().Add(r.backoff)
 	r.log.Warn("connecting to Discord failed", "err", err, "retry_in", r.backoff)
+}
+
+// truncateButton keeps a button label within Discord's 32 characters.
+func truncateButton(s string) string {
+	r := []rune(s)
+	if len(r) <= 32 {
+		return s
+	}
+	return string(r[:31]) + "…"
 }
