@@ -44,6 +44,15 @@ type PlayQueue struct {
 	Entry     []Song    `json:"entry"`
 }
 
+// entryIDs identifies the queue's tracks and their order.
+func (q *PlayQueue) entryIDs() string {
+	ids := make([]string, len(q.Entry))
+	for i := range q.Entry {
+		ids[i] = q.Entry[i].ID
+	}
+	return strings.Join(ids, ",")
+}
+
 func (q *PlayQueue) song(id string) *Song {
 	for i := range q.Entry {
 		if q.Entry[i].ID == id {
