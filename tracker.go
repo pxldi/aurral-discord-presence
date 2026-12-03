@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -24,15 +25,20 @@ type Playing struct {
 // the now-playing window.
 type tracker struct {
 	poll time.Duration
+	log  *slog.Logger
 
 	// Last saved queue seen.
 	qChanged  time.Time
 	qCurrent  string
 	qPosition int64
-	qInterval time.Duration // gap between two saves while playing throughout
-	qEntries  string        // IDs of the saved queue, to tell edits from position saves
+	qInterval time.Duration // gap between the last two on-rhythm saves
 	qMoving   bool          // the last save moved the position forward
-	// Song for which a moving queue has been seen. While this matches the
+	// On-rhythm saves seen in a row for qCurrent. Clients also save off the
+	// rhythm (at a track change, while buffering, on pause), and one such
+	// save cannot be told from another, so only a rhythm says the client
+	// keeps saving while it plays.
+	rhythm int
+	// Song for which the queue has kept a rhythm. While this matches the
 	// now-playing song, a quiet queue counts as a pause.
 	saverSong string
 
@@ -42,12 +48,20 @@ type tracker struct {
 	npStart time.Time
 }
 
+// Web player and Pocket both save every 30 s while playing. A browser that
+// throttles a background tab stretches that to about a minute. Gaps outside
+// this range are track changes, buffering or a tab that was frozen.
+const (
+	minRhythm = 20 * time.Second
+	maxRhythm = 65 * time.Second
+)
+
 func newTracker(poll time.Duration) *tracker {
-	return &tracker{poll: poll}
+	return &tracker{poll: poll, log: slog.New(slog.DiscardHandler)}
 }
 
-// staleAfter is how long a moving queue may go without a save before it
-// counts as paused: 2.5 save intervals plus one poll, kept within 15-120 s.
+// staleAfter is how long a saving client may stay quiet before it counts as
+// paused: 2.5 save intervals plus one poll, kept within 15-120 s.
 func (t *tracker) staleAfter() time.Duration {
 	d := t.qInterval*5/2 + t.poll
 	if d < 15*time.Second {
@@ -64,6 +78,7 @@ func (t *tracker) observeQueue(q *PlayQueue) {
 		t.qMoving = false
 		t.qCurrent = ""
 		t.qChanged = time.Time{}
+		t.rhythm = 0
 		return
 	}
 	if q.Changed.Equal(t.qChanged) {
@@ -71,34 +86,36 @@ func (t *tracker) observeQueue(q *PlayQueue) {
 	}
 	first := t.qChanged.IsZero()
 	sameSong := q.Current == t.qCurrent
-	entries := q.entryIDs()
 	moved := !first && sameSong && q.Position > t.qPosition
-	if moved {
-		gap := q.Changed.Sub(t.qChanged)
-		advance := time.Duration(q.Position-t.qPosition) * time.Millisecond
-		switch {
-		case t.qInterval > 0 && gap < t.qInterval*7/10 && entries == t.qEntries:
-			// Clients save the position on a fixed rhythm while playing and
-			// once more straight away when paused. An early save of the same
-			// queue is that pause save.
-			moved = false
-		case absDuration(advance-gap) < 3*time.Second:
-			// Only a gap played from end to end is the rhythm; one with a
-			// pause in it would stretch the interval.
-			t.qInterval = gap
+	gap := q.Changed.Sub(t.qChanged)
+	advance := time.Duration(q.Position-t.qPosition) * time.Millisecond
+	kind := "off-rhythm"
+	switch {
+	case !sameSong:
+		kind = "new song"
+		t.rhythm = 0
+	case moved && gap >= minRhythm && gap <= maxRhythm && absDuration(advance-gap) < 3*time.Second:
+		// Played from end to end over one save interval.
+		kind = "rhythm"
+		t.rhythm++
+		t.qInterval = gap
+		if t.rhythm >= 2 {
+			t.saverSong = q.Current
 		}
-		t.saverSong = q.Current
+	case !moved:
+		kind = "still"
 	}
 	if !sameSong && t.saverSong != q.Current {
-		// A queue saved for a new song says nothing yet about whether the
-		// client keeps saving.
 		t.saverSong = ""
+	}
+	if !first {
+		t.log.Info("queue save", "kind", kind, "song", q.Current, "position", time.Duration(q.Position)*time.Millisecond,
+			"gap", gap.Round(time.Second), "advance", advance.Round(time.Second), "rhythm", t.rhythm, "interval", t.qInterval)
 	}
 	t.qMoving = moved
 	t.qChanged = q.Changed
 	t.qCurrent = q.Current
 	t.qPosition = q.Position
-	t.qEntries = entries
 }
 
 func absDuration(d time.Duration) time.Duration {

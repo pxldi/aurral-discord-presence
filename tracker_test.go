@@ -49,56 +49,94 @@ func TestReplayResetsStart(t *testing.T) {
 	}
 }
 
+// saveEvery feeds the tracker a queue saved every step while songA plays,
+// from 0 to end, with a poll between saves, and returns the last result.
+func saveEvery(tr *tracker, step, end time.Duration) *Playing {
+	var p *Playing
+	for at := time.Duration(0); at <= end; at += step {
+		now := t0.Add(at)
+		p = tr.Decide(now, np(songA, int(at/time.Minute)), queue(songA, at.Milliseconds(), now))
+	}
+	return p
+}
+
 func TestQueueSaverPauseClears(t *testing.T) {
 	tr := newTracker(5 * time.Second)
-	// Web player: now playing reported, queue saved every 5 s.
-	if p := tr.Decide(t0, np(songA, 0), queue(songA, 0, t0)); p == nil || p.Source != "nowplaying" {
+	// Web player and Pocket save every 30 s while playing.
+	if p := saveEvery(tr, 30*time.Second, 60*time.Second); p == nil || p.Source != "queue" || !p.Start.Equal(t0) {
 		t.Fatalf("got %+v", p)
 	}
-	p := tr.Decide(t0.Add(5*time.Second), np(songA, 0), queue(songA, 5000, t0.Add(5*time.Second)))
-	if p == nil || p.Source != "queue" || !p.Start.Equal(t0) {
-		t.Fatalf("got %+v", p)
+	// Paused at 70 s: one last save, then quiet.
+	pause := t0.Add(70 * time.Second)
+	if p := tr.Decide(pause, np(songA, 1), queue(songA, 70000, pause)); p == nil {
+		t.Fatal("the pause save alone cleared the status")
 	}
-	// Paused at 12 s: one last save, then quiet.
-	pause := t0.Add(12 * time.Second)
-	tr.Decide(pause, np(songA, 0), queue(songA, 12000, pause))
-	if p := tr.Decide(pause.Add(10*time.Second), np(songA, 0), queue(songA, 12000, pause)); p == nil {
+	if p := tr.Decide(pause.Add(60*time.Second), np(songA, 2), queue(songA, 70000, pause)); p == nil {
 		t.Fatal("cleared too early")
 	}
-	if p := tr.Decide(pause.Add(30*time.Second), np(songA, 0), queue(songA, 12000, pause)); p != nil {
+	if p := tr.Decide(pause.Add(85*time.Second), np(songA, 2), queue(songA, 70000, pause)); p != nil {
 		t.Fatalf("still playing after the queue went quiet: %+v", p)
 	}
-	// Resume a minute later: saves start again and the start time shifts.
-	resume := pause.Add(60 * time.Second)
-	tr.Decide(resume, np(songA, 1), queue(songA, 12000, resume))
-	p = tr.Decide(resume.Add(5*time.Second), np(songA, 1), queue(songA, 17000, resume.Add(5*time.Second)))
-	if p == nil || p.Source != "queue" || !p.Start.Equal(t0.Add(60*time.Second)) {
+	// Resumed a minute later: the next save moves the position again.
+	resume := pause.Add(120 * time.Second)
+	p := tr.Decide(resume, np(songA, 3), queue(songA, 72000, resume))
+	if p == nil || p.Source != "queue" || !p.Start.Equal(resume.Add(-72*time.Second)) {
 		t.Fatalf("after resume got %+v", p)
 	}
 }
 
-func TestPocketPauseClearsAtOnce(t *testing.T) {
+// The trace from 2026-12-03: a save at the track change, one more a few
+// seconds in, then nothing for three minutes while the track played.
+func TestStartSavesDoNotClear(t *testing.T) {
 	tr := newTracker(5 * time.Second)
-	// Pocket: queue saved every 30 s while playing.
-	for i := 0; i <= 2; i++ {
-		at := t0.Add(time.Duration(i) * 30 * time.Second)
-		tr.Decide(at, np(songA, i/2), queue(songA, int64(i)*30000, at))
+	tr.Decide(t0, np(songA, 0), queue(songA, 0, t0))
+	tr.Decide(t0.Add(5*time.Second), np(songA, 0), queue(songA, 5000, t0.Add(5*time.Second)))
+	for at := 10 * time.Second; at < 177*time.Second; at += 5 * time.Second {
+		if p := tr.Decide(t0.Add(at), np(songA, int(at/time.Minute)), queue(songA, 5000, t0.Add(5*time.Second))); p == nil {
+			t.Fatalf("blank at +%v", at)
+		}
 	}
-	if p := tr.Decide(t0.Add(70*time.Second), np(songA, 1), queue(songA, 60000, t0.Add(60*time.Second))); p == nil || p.Source != "queue" {
+	for _, at := range []time.Duration{177 * time.Second, 182 * time.Second, 187 * time.Second} {
+		saved := min(at, 182*time.Second)
+		if p := tr.Decide(t0.Add(at), np(songA, 2), queue(songA, saved.Milliseconds(), t0.Add(saved))); p == nil {
+			t.Fatalf("blank at +%v", at)
+		}
+	}
+}
+
+// An off-rhythm save while playing (buffering, a skip back in the queue
+// view) must not count as the pause save.
+func TestExtraSaveWhilePlayingKeepsShowing(t *testing.T) {
+	tr := newTracker(5 * time.Second)
+	saveEvery(tr, 30*time.Second, 60*time.Second)
+	extra := t0.Add(68 * time.Second)
+	if p := tr.Decide(extra, np(songA, 1), queue(songA, 68000, extra)); p == nil {
+		t.Fatal("cleared on an extra save")
+	}
+	for at := 73 * time.Second; at < 98*time.Second; at += 5 * time.Second {
+		if p := tr.Decide(t0.Add(at), np(songA, 1), queue(songA, 68000, extra)); p == nil {
+			t.Fatalf("blank at +%v", at)
+		}
+	}
+	next := t0.Add(98 * time.Second)
+	if p := tr.Decide(next, np(songA, 1), queue(songA, 98000, next)); p == nil || p.Source != "queue" {
 		t.Fatalf("got %+v", p)
 	}
-	// Paused at 75 s: Pocket saves at once, 15 s after the last save.
-	pause := t0.Add(75 * time.Second)
-	if p := tr.Decide(pause, np(songA, 1), queue(songA, 75000, pause)); p != nil {
-		t.Fatalf("still playing after the pause save: %+v", p)
+}
+
+// A background tab saved after a long gap once. Later 30 s saves must still
+// count as playing.
+func TestLongGapDoesNotBreakLaterSaves(t *testing.T) {
+	tr := newTracker(5 * time.Second)
+	saveEvery(tr, 30*time.Second, 60*time.Second)
+	at := 230 * time.Second
+	tr.Decide(t0.Add(at), np(songA, 3), queue(songA, at.Milliseconds(), t0.Add(at)))
+	for i := 1; i <= 3; i++ {
+		at += 30 * time.Second
+		if p := tr.Decide(t0.Add(at), np(songA, 4), queue(songA, at.Milliseconds(), t0.Add(at))); p == nil || p.Source != "queue" {
+			t.Fatalf("save %d: got %+v", i, p)
+		}
 	}
-	// Resumed a minute later: the next save moves the position again.
-	resume := pause.Add(62 * time.Second)
-	p := tr.Decide(resume, np(songA, 2), queue(songA, 77000, resume))
-	if p == nil || p.Source != "queue" || !p.Start.Equal(resume.Add(-77*time.Second)) {
-		t.Fatalf("after resume got %+v", p)
-	}
-	// The pause did not stretch the 30 s rhythm.
 	if tr.qInterval != 30*time.Second {
 		t.Fatalf("interval %v", tr.qInterval)
 	}
@@ -106,10 +144,7 @@ func TestPocketPauseClearsAtOnce(t *testing.T) {
 
 func TestQueueEditWhilePlayingKeepsShowing(t *testing.T) {
 	tr := newTracker(5 * time.Second)
-	for i := 0; i <= 2; i++ {
-		at := t0.Add(time.Duration(i) * 30 * time.Second)
-		tr.Decide(at, np(songA, 0), queue(songA, int64(i)*30000, at))
-	}
+	saveEvery(tr, 30*time.Second, 60*time.Second)
 	// A track added to the queue 10 s later is saved at once.
 	edit := t0.Add(70 * time.Second)
 	q := queue(songA, 70000, edit)
