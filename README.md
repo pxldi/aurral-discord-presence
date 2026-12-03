@@ -18,12 +18,13 @@ Every 5 s it calls `getNowPlaying` and `getPlayQueue` on Aurral's Subsonic API.
 - **Now playing.** A client reports a track when it starts, and Aurral keeps that entry
   for one track length. Nothing removes it early, so a pause or a stop does not show up
   here.
-- **Saved play queue.** The web player and Aurral Pocket save the queue position every
-  30 s while playing, and also off that rhythm (at a track change, while buffering, on
-  pause). Once two saves in a row have kept the rhythm for the current track, a queue
-  that stops being saved counts as paused, and the status clears about 80 s after the
-  pause. A single off-rhythm save says nothing, because a pause save looks the same as
-  a buffering save.
+- **Saved play queue.** Aurral's clients save the queue position on a steady rhythm while
+  playing (5 s and 30 s have both been seen), and also off that rhythm (at a track
+  change, while buffering, on pause). Once three saves have kept the rhythm for the
+  current track, a queue that stops being saved counts as paused. The status then clears
+  2.5 save intervals after the pause: about 18 s for a 5 s rhythm, about 80 s for 30 s.
+  A single off-rhythm save says nothing, because a pause save looks the same as a
+  buffering save.
 - Subsonic clients that do not save the queue are only covered by the now-playing
   window. After a pause in one of those, the status stays up until the track would have
   ended.
