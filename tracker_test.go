@@ -62,26 +62,42 @@ func saveEvery(tr *tracker, step, end time.Duration) *Playing {
 
 func TestQueueSaverPauseClears(t *testing.T) {
 	tr := newTracker(5 * time.Second)
-	// Web player and Pocket save every 30 s while playing.
-	if p := saveEvery(tr, 30*time.Second, 60*time.Second); p == nil || p.Source != "queue" || !p.Start.Equal(t0) {
+	// Pocket saves every 30 s while playing.
+	if p := saveEvery(tr, 30*time.Second, 90*time.Second); p == nil || p.Source != "queue" || !p.Start.Equal(t0) {
 		t.Fatalf("got %+v", p)
 	}
-	// Paused at 70 s: one last save, then quiet.
-	pause := t0.Add(70 * time.Second)
-	if p := tr.Decide(pause, np(songA, 1), queue(songA, 70000, pause)); p == nil {
+	// Paused at 100 s: one last save, then quiet.
+	pause := t0.Add(100 * time.Second)
+	if p := tr.Decide(pause, np(songA, 1), queue(songA, 100000, pause)); p == nil {
 		t.Fatal("the pause save alone cleared the status")
 	}
-	if p := tr.Decide(pause.Add(60*time.Second), np(songA, 2), queue(songA, 70000, pause)); p == nil {
+	if p := tr.Decide(pause.Add(60*time.Second), np(songA, 2), queue(songA, 100000, pause)); p == nil {
 		t.Fatal("cleared too early")
 	}
-	if p := tr.Decide(pause.Add(85*time.Second), np(songA, 2), queue(songA, 70000, pause)); p != nil {
+	if p := tr.Decide(pause.Add(85*time.Second), np(songA, 3), queue(songA, 100000, pause)); p != nil {
 		t.Fatalf("still playing after the queue went quiet: %+v", p)
 	}
 	// Resumed a minute later: the next save moves the position again.
 	resume := pause.Add(120 * time.Second)
-	p := tr.Decide(resume, np(songA, 3), queue(songA, 72000, resume))
-	if p == nil || p.Source != "queue" || !p.Start.Equal(resume.Add(-72*time.Second)) {
+	p := tr.Decide(resume, np(songA, 3), queue(songA, 102000, resume))
+	if p == nil || p.Source != "queue" || !p.Start.Equal(resume.Add(-102*time.Second)) {
 		t.Fatalf("after resume got %+v", p)
+	}
+}
+
+// The client seen live on 2026-12-03 saves every 5 s.
+func TestFiveSecondSaverPauseClears(t *testing.T) {
+	tr := newTracker(5 * time.Second)
+	if p := saveEvery(tr, 5*time.Second, 40*time.Second); p == nil || p.Source != "queue" {
+		t.Fatalf("got %+v", p)
+	}
+	pause := t0.Add(42 * time.Second)
+	tr.Decide(pause, np(songA, 0), queue(songA, 42000, pause))
+	if p := tr.Decide(pause.Add(10*time.Second), np(songA, 0), queue(songA, 42000, pause)); p == nil {
+		t.Fatal("cleared too early")
+	}
+	if p := tr.Decide(pause.Add(25*time.Second), np(songA, 1), queue(songA, 42000, pause)); p != nil {
+		t.Fatalf("still playing 25 s after the pause: %+v", p)
 	}
 }
 

@@ -37,7 +37,8 @@ type tracker struct {
 	// rhythm (at a track change, while buffering, on pause), and one such
 	// save cannot be told from another, so only a rhythm says the client
 	// keeps saving while it plays.
-	rhythm int
+	rhythm  int
+	lastGap time.Duration // gap of the last save that played through
 	// Song for which the queue has kept a rhythm. While this matches the
 	// now-playing song, a quiet queue counts as a pause.
 	saverSong string
@@ -48,12 +49,16 @@ type tracker struct {
 	npStart time.Time
 }
 
-// Web player and Pocket both save every 30 s while playing. A browser that
-// throttles a background tab stretches that to about a minute. Gaps outside
-// this range are track changes, buffering or a tab that was frozen.
+// Clients save on a steady rhythm while playing: 5 s and 30 s have both been
+// seen live, and a browser that throttles a background tab stretches it to
+// about a minute. Gaps outside this range are track changes or a frozen tab.
 const (
-	minRhythm = 20 * time.Second
+	minRhythm = 3 * time.Second
 	maxRhythm = 65 * time.Second
+	// Rhythm saves needed for the song before a quiet queue means paused.
+	// Two were not enough: a save at the track change and one 5 s later were
+	// followed by three minutes of play without a save.
+	rhythmToTrust = 3
 )
 
 func newTracker(poll time.Duration) *tracker {
@@ -95,13 +100,18 @@ func (t *tracker) observeQueue(q *PlayQueue) {
 		kind = "new song"
 		t.rhythm = 0
 	case moved && gap >= minRhythm && gap <= maxRhythm && absDuration(advance-gap) < 3*time.Second:
-		// Played from end to end over one save interval.
-		kind = "rhythm"
-		t.rhythm++
-		t.qInterval = gap
-		if t.rhythm >= 2 {
-			t.saverSong = q.Current
+		// Played from end to end since the last save. It keeps the rhythm
+		// when the gap matches the one before; an extra save in between
+		// (buffering, a pause) breaks the match and leaves the interval alone.
+		if t.lastGap == 0 || absDuration(gap-t.lastGap) <= t.lastGap*3/10+time.Second {
+			kind = "rhythm"
+			t.rhythm++
+			t.qInterval = gap
+			if t.rhythm >= rhythmToTrust {
+				t.saverSong = q.Current
+			}
 		}
+		t.lastGap = gap
 	case !moved:
 		kind = "still"
 	}
