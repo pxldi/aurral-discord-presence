@@ -131,6 +131,7 @@ func main() {
 	}
 
 	r := &runner{cfg: cfg, log: log, aurral: aurral, discord: dc, covers: covers, tracker: newTracker(cfg.poll)}
+	r.tracker.log = log
 	r.run(ctx, &lastTick)
 }
 
